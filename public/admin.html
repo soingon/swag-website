@@ -1,0 +1,64 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=width=device-width,initial-scale=1><title>Admin — swag.</title><link rel="stylesheet" href="styles.css"></head><body>
+<div style="max-width:1000px;margin:30px auto;padding:20px;">
+<h1>swag. Admin</h1>
+<p>Manage About, Banner, and Products. Use server password to edit persistent data. If server not running, edits will save in browser localStorage.</p>
+<input type="password" id="pw" placeholder="Admin password (server)"><button id="login" class="btn btn-primary">Use server API</button>
+<hr/>
+<h2>Banner</h2>
+<p>Upload an image or paste an image URL to update the top banner.</p>
+<input id="bannerUrl" placeholder="Banner image URL"><input type="file" id="bannerUpload" accept="image/*"><button id="saveBanner" class="btn btn-primary">Save Banner</button>
+<hr/>
+<h2>About</h2><textarea id="about" rows=6 style="width:100%"></textarea><button id="saveAbout" class="btn btn-primary">Save About</button>
+<hr/>
+<h2>Products</h2><div id="prodList"></div>
+<div style="display:flex;gap:12px;margin-top:12px;flex-wrap:wrap">
+<input id="pname" placeholder="Product name"><input id="pprice" placeholder="Price" style="width:120px"><input id="pimg" placeholder="Image URL"><input id="pdesc" placeholder="Short description" style="flex:2">
+<button id="add" class="btn btn-primary">Add product</button>
+</div>
+<hr/>
+<button id="export" class="btn btn-ghost">Export JSON</button><input type="file" id="imp">
+</div>
+<script>
+let serverMode=false; let pw='';
+const LS_KEY='swag_site_data_v2';
+function loadLocal(){ const raw=localStorage.getItem(LS_KEY); if(!raw){ localStorage.setItem(LS_KEY, JSON.stringify({about:'swag. — aesthetic electronics', products:[], banner:{image:'swaglogo.jpg', text:'Official site — free shipping on first order'} })); } return JSON.parse(localStorage.getItem(LS_KEY)); }
+function saveLocal(d){ localStorage.setItem(LS_KEY, JSON.stringify(d)); renderLocal(); }
+function renderLocal(){ const d=loadLocal(); document.getElementById('about').value = d.about || ''; document.getElementById('bannerUrl').value = d.banner? d.banner.image : ''; const list=document.getElementById('prodList'); list.innerHTML=''; d.products.forEach((p,idx)=>{ const div=document.createElement('div'); div.style.padding='8px'; div.style.border='1px solid rgba(0,0,0,0.06)'; div.style.marginTop='8px'; div.innerHTML=`<strong>${p.name}</strong> — $${p.price} <button data-i="${idx}">Edit</button> <button data-del="${idx}">Delete</button>`; list.appendChild(div); }); document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ const i=+b.getAttribute('data-del'); const d=loadLocal(); d.products.splice(i,1); saveLocal(d); }); document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{ const i=+b.getAttribute('data-i'); const d=loadLocal(); const p=d.products[i]; const nm=prompt('name',p.name); if(nm===null) return; p.name=nm; saveLocal(d); }); }
+document.getElementById('login').onclick = ()=>{ pw=document.getElementById('pw').value; fetch('/api/about',{headers:{'x-admin-pw':pw}}).then(r=>{ if(r.status===200){ serverMode=true; alert('Server API active'); loadServer(); } else { alert('Server not available or wrong password; falling back to localStorage'); renderLocal(); } }).catch(()=>{ alert('Server not reachable; using localStorage'); renderLocal(); }); }
+function loadServer(){ fetch('/api/about').then(r=>r.json()).then(d=>{ document.getElementById('about').value=d.about; }); fetch('/api/products').then(r=>r.json()).then(ps=>{ const list=document.getElementById('prodList'); list.innerHTML=''; ps.forEach(p=>{ const div=document.createElement('div'); div.style.padding='8px'; div.style.border='1px solid rgba(0,0,0,0.06)'; div.style.marginTop='8px'; div.innerHTML=`<strong>${p.name}</strong> — $${p.price} <button data-id="${p.id}">Delete</button>`; list.appendChild(div); div.querySelector('button').onclick=()=>{ fetch('/api/products/'+p.id,{method:'DELETE',headers:{'x-admin-pw':pw}}).then(()=>loadServer()); }; }); // load banner
+ fetch('/api/banner').then(r=>r.json()).then(b=>{ if(b && b.image) document.getElementById('bannerUrl').value = b.image; }).catch(()=>{});
+}
+document.getElementById('saveAbout').onclick = ()=>{ if(serverMode){ fetch('/api/about',{method:'POST',headers:{'Content-Type':'application/json','x-admin-pw':pw},body:JSON.stringify({about:document.getElementById('about').value})}).then(()=>alert('Saved on server')); } else { const d=loadLocal(); d.about=document.getElementById('about').value; saveLocal(d); alert('Saved locally'); } }
+document.getElementById('add').onclick = ()=>{ const name=document.getElementById('pname').value.trim(); if(!name){ alert('name'); return; } const description=document.getElementById('pdesc').value; const price=parseFloat(document.getElementById('pprice').value)||0; const img=document.getElementById('pimg').value||'swaglogo.jpg'; if(serverMode){ fetch('/api/products',{method:'POST',headers:{'Content-Type':'application/json','x-admin-pw':pw},body:JSON.stringify({name,description,price,img})}).then(()=>loadServer()); } else { const d=loadLocal(); d.products.push({id:Date.now(),name,short:description,long:description,price,img}); saveLocal(d); } }
+document.getElementById('export').onclick = ()=>{ const d = loadLocal(); const blob = new Blob([JSON.stringify(d,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='swag_export.json'; a.click(); URL.revokeObjectURL(url); }
+document.getElementById('imp').onchange = (e)=>{ const f=e.target.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{ try{ const parsed=JSON.parse(r.result); localStorage.setItem(LS_KEY, JSON.stringify(parsed)); alert('Imported to localStorage'); location.reload(); }catch(err){alert('invalid');} }; r.readAsText(f); }
+
+// banner upload handler (local or server)
+document.getElementById('saveBanner').onclick = ()=>{
+ const url = document.getElementById('bannerUrl').value.trim();
+ const upload = document.getElementById('bannerUpload');
+ if(upload.files && upload.files[0]){
+   const reader = new FileReader();
+   reader.onload = function(ev){
+     const dataUrl = ev.target.result;
+     saveBanner(dataUrl, urlExists=false);
+   };
+   reader.readAsDataURL(upload.files[0]);
+ } else if(url){
+   saveBanner(url, urlExists=true);
+ } else {
+   alert('Provide an image URL or upload a file');
+ }
+};
+
+function saveBanner(imageSrc, urlExists){
+ if(serverMode){
+   // POST to server banner endpoint
+   fetch('/api/banner',{method:'POST',headers:{'Content-Type':'application/json','x-admin-pw':pw},body:JSON.stringify({image:imageSrc, text: document.getElementById('bannerUrl').value})}).then(()=>{ alert('Banner saved on server'); });
+ } else {
+   const d = loadLocal(); d.banner = {image:imageSrc, text: document.getElementById('bannerUrl').value || ''}; saveLocal(d); alert('Banner saved locally'); location.reload();
+ }
+}
+
+renderLocal();
+</script></body></html>
